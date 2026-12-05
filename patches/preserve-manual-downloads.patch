@@ -1,9 +1,9 @@
 diff --git a/src-tauri/src/downloaded_browsers_registry.rs b/src-tauri/src/downloaded_browsers_registry.rs
-index f8e73923511e866d1172d65e8fc5019ab11ad4b3..70c0d598679c31f0a9579651887063c617a60ac0 100644
+index a767338c628e7d8f904d1676807950f61c02f667..6ba5db1462ec3b74d8cdd3f3a6f0486ba15fd59f 100644
 --- a/src-tauri/src/downloaded_browsers_registry.rs
 +++ b/src-tauri/src/downloaded_browsers_registry.rs
-@@ -270,6 +270,16 @@ impl DownloadedBrowsersRegistry {
-       running_profiles.iter().cloned().collect();
+@@ -278,6 +278,16 @@ impl DownloadedBrowsersRegistry {
+       pending_updates.iter().cloned().collect();
      let mut cleaned_up = Vec::new();
  
 +    // Keep manually downloaded browser binaries when there are no profiles.
@@ -16,14 +16,14 @@ index f8e73923511e866d1172d65e8fc5019ab11ad4b3..70c0d598679c31f0a9579651887063c6
 +      return Ok(cleaned_up);
 +    }
 +
-     // Get pending update versions from auto updater
-     let pending_updates = match self.auto_updater.get_pending_update_versions() {
-       Ok(updates) => updates,
+     // Collect all downloaded browsers that are not in active profiles
+     let mut to_remove = Vec::new();
+     {
 diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
-index 90a67ad8c6e128fbde02e7679954e1bd8aa2873a..41cb795066bbd482cee9fbb9b61866d8786d7d11 100644
+index 816e5505c248c37beaed5553634158d715e02b40..0443f7fdffbac679915bc4cf073ae216b954ee6f 100644
 --- a/src-tauri/src/lib.rs
 +++ b/src-tauri/src/lib.rs
-@@ -3175,6 +3175,10 @@ pub fn run_with_builder(
+@@ -3180,6 +3180,10 @@ pub fn run_with_builder(
          // Start periodic cleanup task for unused binaries.
          tauri::async_runtime::spawn(async move {
            let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(43200));

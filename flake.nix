@@ -39,6 +39,9 @@
             cargo = rustToolchain;
             rustc = rustToolchain;
             inherit rustPlatform;
+            # Upstream tracks Node 26 (.node-version/.nvmrc); nixpkgs'
+            # default `nodejs` still lags behind it.
+            nodejs = if final ? nodejs_26 then final.nodejs_26 else final.nodejs;
           };
       };
       overlay = nixpkgs.lib.composeManyExtensions [
