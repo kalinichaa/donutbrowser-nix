@@ -15,22 +15,18 @@ index 8dd4a2acd51772ad5c481024a09f61a0c15cc027..383d06d3b0a035d659a7b357fc08caa9
            "Extracted browser={} version={version} executable={}",
            browser_type.as_str(),
 diff --git a/src-tauri/src/platform_browser.rs b/src-tauri/src/platform_browser.rs
-index ae0d71b94c349661a3d0a88283464498384ecc83..7998fa32ed31ec521841a3575e703c54f47f62b4 100644
+index 9d58e6cef02a93716d0dba3a389a77a7fc94d145..511e1c4889e42b182992cf65baff316c355098dd 100644
 --- a/src-tauri/src/platform_browser.rs
 +++ b/src-tauri/src/platform_browser.rs
-@@ -536,6 +536,308 @@ pub mod windows {
+@@ -342,6 +342,187 @@ pub mod windows {
+ #[cfg(target_os = "linux")]
  #[allow(dead_code)]
  pub mod linux {
-   use super::*;
 +  use std::collections::HashSet;
 +  use std::fs::File;
 +  use std::io::Read;
-+  use std::path::PathBuf;
-+
-+  enum LinuxEnvAction {
-+    Set(&'static str, String),
-+    Remove(&'static str),
-+  }
++  use std::path::{Path, PathBuf};
++  use std::process::Command;
 +
 +  #[cfg(target_family = "unix")]
 +  fn is_elf_executable(path: &Path) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
@@ -148,6 +144,10 @@ index ae0d71b94c349661a3d0a88283464498384ecc83..7998fa32ed31ec521841a3575e703c54
 +    Ok(())
 +  }
 +
++  /// Point every ELF executable in a downloaded browser bundle at the NixOS
++  /// dynamic linker. Upstream browsers are built for FHS distros, so their
++  /// baked-in interpreter (`/lib64/ld-linux-*.so.2`) does not exist on NixOS
++  /// and `spawn()` fails with ENOENT. A no-op when `NIX_LD` is unset.
 +  pub(crate) fn prepare_linux_browser_runtime(
 +    executable_path: &Path,
 +  ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -203,198 +203,31 @@ index ae0d71b94c349661a3d0a88283464498384ecc83..7998fa32ed31ec521841a3575e703c54
 +    Ok(())
 +  }
 +
-+  fn collect_linux_library_path(executable_path: &Path) -> Option<String> {
-+    let Some(install_dir) = executable_path.parent() else {
-+      return None;
-+    };
+   pub async fn kill_browser_process_impl(
+     pid: u32,
+     profile_data_path: Option<&str>,
+diff --git a/src-tauri/src/wayfern_manager.rs b/src-tauri/src/wayfern_manager.rs
+index d77dc1293321cdb7a06ef3a9bb66ec950f73f9bc..fb7c60de7485babf4eedfacd0d1a7b2feb3e2562 100644
+--- a/src-tauri/src/wayfern_manager.rs
++++ b/src-tauri/src/wayfern_manager.rs
+@@ -1206,6 +1206,9 @@ impl HeadlessWayfern {
+       )
+       .ok()
+     });
++    #[cfg(target_os = "linux")]
++    crate::platform_browser::linux::prepare_linux_browser_runtime(&executable_path)?;
 +
-+    let mut library_path = Vec::new();
-+    let mut seen_paths = HashSet::new();
-+    let mut push_path = |path: String| {
-+      if !path.is_empty() && seen_paths.insert(path.clone()) {
-+        library_path.push(path);
-+      }
-+    };
-+
-+    let lib_dirs = [
-+      install_dir.join("lib"),
-+      install_dir.join("../lib"),
-+      install_dir.join("../../lib"),
-+      install_dir.to_path_buf(),
-+    ];
-+
-+    for lib_dir in &lib_dirs {
-+      if lib_dir.exists() {
-+        push_path(lib_dir.to_string_lossy().to_string());
-+      }
-+    }
-+
-+    let system_lib_paths = [
-+      "/usr/lib/x86_64-linux-gnu",
-+      "/usr/lib/aarch64-linux-gnu",
-+      "/lib/x86_64-linux-gnu",
-+      "/lib/aarch64-linux-gnu",
-+    ];
-+
-+    for lib_path in &system_lib_paths {
-+      if Path::new(lib_path).exists() {
-+        push_path((*lib_path).to_string());
-+      }
-+    }
-+
-+    for env_var in ["NIX_LD_LIBRARY_PATH", "LD_LIBRARY_PATH"] {
-+      if let Ok(existing_path) = std::env::var(env_var) {
-+        if !existing_path.is_empty() {
-+          for path in existing_path.split(':') {
-+            push_path(path.to_string());
-+          }
-+        }
-+      }
-+    }
-+
-+    (!library_path.is_empty()).then(|| library_path.join(":"))
-+  }
-+
-+  fn collect_common_linux_env(library_path: Option<&str>) -> Vec<LinuxEnvAction> {
-+    let mut actions = Vec::new();
-+
-+    if let Some(library_path) = library_path {
-+      actions.push(LinuxEnvAction::Set(
-+        "LD_LIBRARY_PATH",
-+        library_path.to_string(),
-+      ));
-+      log::info!("Set LD_LIBRARY_PATH to: {library_path}");
-+    }
-+
-+    for var in [
-+      "NIX_LD",
-+      "NIX_LD_LIBRARY_PATH",
-+      "WAYLAND_DISPLAY",
-+      "XDG_RUNTIME_DIR",
-+      "DBUS_SESSION_BUS_ADDRESS",
-+      "XDG_SESSION_TYPE",
-+      "XDG_CURRENT_DESKTOP",
-+      "PLAYWRIGHT_NODEJS_PATH",
-+      "GDK_BACKEND",
-+      "MOZ_ENABLE_WAYLAND",
-+    ] {
-+      if let Ok(value) = std::env::var(var) {
-+        actions.push(LinuxEnvAction::Set(var, value));
-+      }
-+    }
-+
-+    if let Ok(display) = std::env::var("DISPLAY") {
-+      actions.push(LinuxEnvAction::Set("DISPLAY", display));
-+    } else {
-+      actions.push(LinuxEnvAction::Remove("DISPLAY"));
-+    }
-+
-+    if std::env::var("WAYLAND_DISPLAY").is_ok() {
-+      actions.push(LinuxEnvAction::Set("MOZ_ENABLE_WAYLAND", "1".to_string()));
-+    }
-+
-+    actions
-+  }
-+
-+  pub(crate) fn create_linux_command(
-+    executable_path: &Path,
-+    args: &[String],
-+  ) -> Result<Command, Box<dyn std::error::Error + Send + Sync>> {
-+    prepare_linux_browser_runtime(executable_path)?;
-+
-+    log::info!(
-+      "Launching {} directly after Linux runtime preparation",
-+      executable_path.display()
-+    );
-+
-+    let mut cmd = Command::new(executable_path);
-+    cmd.args(args);
-+
-+    let library_path = collect_linux_library_path(executable_path);
-+    for action in collect_common_linux_env(library_path.as_deref()) {
-+      match action {
-+        LinuxEnvAction::Set(key, value) => {
-+          cmd.env(key, value);
-+        }
-+        LinuxEnvAction::Remove(key) => {
-+          cmd.env_remove(key);
-+        }
-+      }
-+    }
-+
-+    Ok(cmd)
-+  }
+     let mut cmd = TokioCommand::new(&executable_path);
+     cmd
+       .arg("--headless=new")
+@@ -3367,6 +3370,10 @@ impl WayfernManager {
+     args.extend(camera_switches(Path::new(profile_path), config));
  
-   pub async fn launch_browser_process(
-     executable_path: &std::path::Path,
-@@ -562,69 +864,7 @@ pub mod linux {
-       return Err(format!("Cannot get executable metadata: {}", e).into());
-     }
- 
--    // On Linux, we might need to set LD_LIBRARY_PATH for some browsers
--    let mut cmd = Command::new(executable_path);
--    cmd.args(args);
--
--    // Ensure the library path includes the installation directory
--    if let Some(install_dir) = executable_path.parent() {
--      let mut ld_library_path = Vec::new();
--
--      // Add multiple potential library directories
--      let lib_dirs = [
--        install_dir.join("lib"),
--        install_dir.join("../lib"),    // Parent directory lib
--        install_dir.join("../../lib"), // Grandparent directory lib
--        install_dir.to_path_buf(),     // Installation directory itself
--      ];
--
--      for lib_dir in &lib_dirs {
--        if lib_dir.exists() {
--          ld_library_path.push(lib_dir.to_string_lossy().to_string());
--        }
--      }
--
--      // Add common system library paths that might be needed
--      let system_lib_paths = [
--        "/usr/lib/x86_64-linux-gnu",
--        "/usr/lib/aarch64-linux-gnu",
--        "/lib/x86_64-linux-gnu",
--        "/lib/aarch64-linux-gnu",
--      ];
--
--      for lib_path in &system_lib_paths {
--        let path = std::path::Path::new(lib_path);
--        if path.exists() {
--          ld_library_path.push(lib_path.to_string());
--        }
--      }
--
--      // Preserve existing LD_LIBRARY_PATH
--      if let Ok(existing_path) = std::env::var("LD_LIBRARY_PATH") {
--        ld_library_path.push(existing_path);
--      }
--
--      // Set the combined LD_LIBRARY_PATH
--      if !ld_library_path.is_empty() {
--        cmd.env("LD_LIBRARY_PATH", ld_library_path.join(":"));
--        log::debug!("LD_LIBRARY_PATH={}", ld_library_path.join(":"));
--      }
--    }
--
--    // Propagate DISPLAY only when this session actually has an X11 display.
--    // Forcing DISPLAY=:0 breaks Wayland-only sessions (there is no X server on
--    // :0, so any X11 client launched with it set will fail to connect). When
--    // DISPLAY is set the child already inherits it from our environment, so
--    // setting it explicitly here is purely defensive; when it's unset we leave
--    // it unset and let the browser use Wayland.
--    if let Ok(display) = std::env::var("DISPLAY") {
--      cmd.env("DISPLAY", display);
--    }
--
--    // Set MOZ_ENABLE_WAYLAND for better Wayland support
--    if std::env::var("WAYLAND_DISPLAY").is_ok() {
--      cmd.env("MOZ_ENABLE_WAYLAND", "1");
--    }
-+    let mut cmd = create_linux_command(executable_path, args)?;
- 
-     // Warn only when running truly headless — i.e. NEITHER X11 nor Wayland is
-     // available. Using OR here would fire on every normal Wayland-only session
+     apply_launch_args(&mut args, &custom_launch_args);
++
++    #[cfg(target_os = "linux")]
++    crate::platform_browser::linux::prepare_linux_browser_runtime(&executable_path)?;
++
+     let mut command = TokioCommand::new(&executable_path);
+     command
+       .args(&args)

@@ -68,10 +68,10 @@
 
 let
   pname = "donutbrowser";
-  version = "0.36.0";
-  srcHash = "sha256-XOXR3kj0LuYc2qkOwbd9MTX+8ud6fX5I8XPkyeEqG/Q=";
-  pnpmDepsHash = "sha256-oGAKcsMCfZjwK/my0BDiTLOKtoLbj3uo3Zh2UfyymDE=";
-  cargoDepsHash = "sha256-/XgZrOuwEqEZ9gweeEaCEeSc/j8nEP/JV1Vq5k03OHs=";
+  version = "0.37.0";
+  srcHash = "sha256-j/RyuwAqYvcX73db9omQfI9ujQAZBZDP0p/GxtDJOg8=";
+  pnpmDepsHash = "sha256-E9hN7qvYp2Q4qSI4qKHL9SVuFC0QAJ2UmRwNTdgmJTE=";
+  cargoDepsHash = "sha256-yVxLusuwEFBCDuhzy/7wjhuPM8Kw+LMNOpZQj6Q+PRQ=";
 
   src = fetchFromGitHub {
     owner = "zhom";
@@ -85,9 +85,9 @@ let
     inherit pnpm;
     fetcherVersion = 4;
     hash = pnpmDepsHash;
-    # Large tarballs (next, @next/swc, @biomejs/cli) can exceed pnpm's default
-    # 60s fetch timeout on slow CI links. Bump timeouts/retries so the frozen
-    # install is resilient.
+    # Large tarballs (chromium/vite chunks, @biomejs/cli) can exceed pnpm's
+    # default 60s fetch timeout on slow CI links. Bump timeouts/retries so the
+    # frozen install is resilient.
     pnpmInstallFlags = [
       "--fetch-timeout=600000"
       "--fetch-retries=5"
@@ -270,7 +270,7 @@ EOF
 
     install -Dm755 src-tauri/target/release/donut-proxy "src-tauri/binaries/donut-proxy-$target"
 
-    pnpm exec next build
+    pnpm exec vite build
 
     (
       cd src-tauri
